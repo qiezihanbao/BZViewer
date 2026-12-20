@@ -1,0 +1,8 @@
+/build/
+/dist/
+/.ruff_cache/
+**/__pycache__/
+*.py[cod]
+/*.zip
+/*-SHA256.txt
+/GuoheView*/

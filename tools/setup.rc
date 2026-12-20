@@ -1,0 +1,35 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "../src/resource.h"
+
+IDI_APPICON  ICON "../assets/bzviewer.ico"
+IDI_FILEICON ICON "../assets/bzviewer-file.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     6,3,0,0
+PRODUCTVERSION  6,3,0,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName",      "BZViewer"
+            VALUE "FileDescription",  "BZViewer 安装程序"
+            VALUE "FileVersion",      "6.3.0.0"
+            VALUE "InternalName",     "BZViewer-Setup"
+            VALUE "LegalCopyright",   "BZViewer"
+            VALUE "OriginalFilename", "BZViewer-Setup.exe"
+            VALUE "ProductName",      "BZViewer"
+            VALUE "ProductVersion",   "6.3.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END
