@@ -1,6 +1,6 @@
 # BZViewer · Windows x64 · V6.3 旋转与镜像、透明背景、自然排序和自动刷新
 
-解压后双击 `BZViewer.exe` 或将照片拖入窗口。保留同目录 `codecs` 文件夹。直接打开看图程序不修改文件关联；`BZViewer-Setup.exe` 为可选安装入口，安装时按需选择注册。静态看图默认 WARP，首次缩放或拖图时异步启用硬件渲染。`BZViewer-WARP.cmd` 固定软件渲染，`BZViewer-GPU.cmd` 直接请求硬件。媒体播放使用 Windows 系统媒体栈，可独立启用硬件视频解码。
+解压后双击 `BZViewer.exe` 或将照片拖入窗口。保留同目录 `codecs` 文件夹。直接打开看图程序不修改文件关联；`BZViewer-Setup.exe` 已内置 `BZViewer.exe` 与 `codecs/bzuhdr.exe`，可单独运行安装或更新，安装时按需选择注册（若同目录存在额外 `codecs` 组件也会一并复制）。静态看图默认 WARP，首次缩放或拖图时异步启用硬件渲染。`BZViewer-WARP.cmd` 固定软件渲染，`BZViewer-GPU.cmd` 直接请求硬件。媒体播放使用 Windows 系统媒体栈，可独立启用硬件视频解码。
 
 V6.3 沿用原有设置。若新命令与旧版自定义按键冲突，保留旧绑定，新命令可从右键菜单使用或到 F1 重新绑定。请退出旧版后再运行新版。
 

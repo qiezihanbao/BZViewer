@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "../src/resource.h"
 #include "../src/theme.h"
@@ -43,6 +44,135 @@ enum Hit {
     HitOpenDefault = 14
 };
 
+constexpr WORD PayloadManifestId = 100;
+
+bool readResource(WORD id, const BYTE *&outData, DWORD &outSize) {
+    HMODULE mod = GetModuleHandleW(nullptr);
+    HRSRC res = FindResourceW(mod, MAKEINTRESOURCEW(id), RT_RCDATA);
+    if (!res) return false;
+    DWORD sz = SizeofResource(mod, res);
+    HGLOBAL mem = LoadResource(mod, res);
+    if (!mem) return false;
+    const auto *ptr = static_cast<const BYTE *>(LockResource(mem));
+    if (!ptr && sz > 0) return false;
+    outData = ptr;
+    outSize = sz;
+    return true;
+}
+
+bool hasEmbeddedPayload() {
+    const BYTE *data = nullptr;
+    DWORD size = 0;
+    return readResource(PayloadManifestId, data, size) && size > 0;
+}
+
+std::wstring utf8ToWide(std::string_view s) {
+    if (s.empty()) return {};
+    int need = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (need <= 0) return {};
+    std::wstring out(static_cast<size_t>(need), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), need);
+    return out;
+}
+
+bool isSafeRelPath(const fs::path &p) {
+    if (p.empty() || p.is_absolute() || p.has_root_name() || p.has_root_directory()) return false;
+    for (const auto &part : p) {
+        if (part == L"..") return false;
+    }
+    return true;
+}
+
+bool writeAllBytes(const fs::path &path, const BYTE *data, DWORD size) {
+    std::error_code ec;
+    auto parent = path.parent_path();
+    if (!parent.empty()) {
+        fs::create_directories(parent, ec);
+        if (ec) return false;
+    }
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD offset = 0;
+    bool ok = true;
+    while (offset < size) {
+        DWORD chunk = std::min<DWORD>(size - offset, 4 * 1024 * 1024);
+        DWORD written = 0;
+        if (!WriteFile(h, data + offset, chunk, &written, nullptr) || written == 0) {
+            ok = false;
+            break;
+        }
+        offset += written;
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+bool extractEmbeddedPayload(const fs::path &dstDir, std::wstring &outErr) {
+    const BYTE *mData = nullptr;
+    DWORD mSize = 0;
+    if (!readResource(PayloadManifestId, mData, mSize) || !mData || mSize == 0) {
+        outErr = L"无法读取安装包内置文件清单";
+        return false;
+    }
+    std::string_view manifest(reinterpret_cast<const char *>(mData), mSize);
+    bool wroteExe = false;
+    size_t pos = 0;
+    while (pos < manifest.size()) {
+        size_t end = manifest.find('\n', pos);
+        std::string_view line =
+            end == std::string_view::npos ? manifest.substr(pos) : manifest.substr(pos, end - pos);
+        pos = end == std::string_view::npos ? manifest.size() : end + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+
+        size_t sep = line.find('|');
+        if (sep == std::string_view::npos || sep == 0 || sep + 1 >= line.size()) {
+            outErr = L"安装包内置文件清单格式无效";
+            return false;
+        }
+        unsigned long idVal = 0;
+        for (size_t i = 0; i < sep; ++i) {
+            char c = line[i];
+            if (c < '0' || c > '9') {
+                outErr = L"安装包内置文件清单资源编号无效";
+                return false;
+            }
+            idVal = idVal * 10 + static_cast<unsigned long>(c - '0');
+            if (idVal > 0xFFFF) {
+                outErr = L"安装包内置文件清单资源编号越界";
+                return false;
+            }
+        }
+        std::wstring relWide = utf8ToWide(line.substr(sep + 1));
+        fs::path relPath(relWide);
+        if (idVal == 0 || !isSafeRelPath(relPath)) {
+            outErr = L"安装包内置文件路径无效";
+            return false;
+        }
+
+        const BYTE *fData = nullptr;
+        DWORD fSize = 0;
+        if (!readResource(static_cast<WORD>(idVal), fData, fSize)) {
+            outErr = L"安装包缺少内置文件：" + relWide;
+            return false;
+        }
+        bool isMainExe =
+            !relPath.has_parent_path() && _wcsicmp(relPath.filename().c_str(), L"BZViewer.exe") == 0;
+        if (!writeAllBytes(dstDir / relPath, fData, fSize)) {
+            outErr = isMainExe ? L"无法写入 BZViewer.exe，请先关闭正在运行的 BZViewer"
+                               : L"无法写入组件 " + relWide + L"，请检查文件权限或关闭占用进程";
+            return false;
+        }
+        if (isMainExe) wroteExe = true;
+    }
+    if (!wroteExe) {
+        outErr = L"安装包内置清单缺少 BZViewer.exe";
+        return false;
+    }
+    return true;
+}
+
 fs::path findPayloadDir() {
     auto self = Setup::currentExe().parent_path();
     std::error_code ec;
@@ -53,28 +183,41 @@ fs::path findPayloadDir() {
 
 bool installPayload(bool assoc, bool startMenu, bool desktop, fs::path &outExe, size_t &outExtCount,
                     std::wstring &outErr) {
-    auto srcDir = findPayloadDir();
-    if (srcDir.empty()) {
-        outErr = L"未在安装目录中找到 BZViewer.exe";
-        return false;
-    }
     auto dstDir = Setup::defaultInstallDir();
     if (dstDir.empty()) {
         outErr = L"无法获取用户程序目录（LOCALAPPDATA）";
         return false;
     }
     std::error_code ec;
-    if (!Setup::samePath(srcDir, dstDir)) {
-        fs::create_directories(dstDir, ec);
-        if (ec) {
-            outErr = L"无法创建安装目录，请检查磁盘权限";
-            return false;
-        }
-        auto srcExe = srcDir / L"BZViewer.exe";
-        auto dstExe = dstDir / L"BZViewer.exe";
-        if (!fs::copy_file(srcExe, dstExe, fs::copy_options::overwrite_existing, ec)) {
-            outErr = L"无法写入 BZViewer.exe，请先关闭正在运行的 BZViewer";
-            return false;
+    fs::create_directories(dstDir, ec);
+    if (ec) {
+        outErr = L"无法创建安装目录，请检查磁盘权限";
+        return false;
+    }
+
+    bool installed = false;
+    if (hasEmbeddedPayload()) {
+        if (!extractEmbeddedPayload(dstDir, outErr)) return false;
+        installed = true;
+    }
+
+    auto srcDir = findPayloadDir();
+    if (!srcDir.empty() && !Setup::samePath(srcDir, dstDir)) {
+        if (!installed) {
+            auto srcExe = srcDir / L"BZViewer.exe";
+            auto dstExe = dstDir / L"BZViewer.exe";
+            if (!fs::copy_file(srcExe, dstExe, fs::copy_options::overwrite_existing, ec)) {
+                outErr = L"无法写入 BZViewer.exe，请先关闭正在运行的 BZViewer";
+                return false;
+            }
+            for (auto name : {L"README.md", L"LICENSE.md", L"NOTICE.txt", L"README.ijg",
+                              L"BZViewer-GPU.cmd", L"BZViewer-WARP.cmd", L"codecs.ps1"}) {
+                if (fs::exists(srcDir / name, ec)) {
+                    fs::copy_file(srcDir / name, dstDir / name, fs::copy_options::overwrite_existing,
+                                  ec);
+                }
+            }
+            installed = true;
         }
         auto srcCodecs = srcDir / L"codecs";
         if (fs::exists(srcCodecs, ec) && fs::is_directory(srcCodecs, ec)) {
@@ -83,12 +226,11 @@ bool installPayload(bool assoc, bool startMenu, bool desktop, fs::path &outExe, 
                 return false;
             }
         }
-        for (auto name : {L"README.md", L"LICENSE.md", L"NOTICE.txt", L"README.ijg",
-                          L"BZViewer-GPU.cmd", L"BZViewer-WARP.cmd", L"codecs.ps1"}) {
-            if (fs::exists(srcDir / name, ec)) {
-                fs::copy_file(srcDir / name, dstDir / name, fs::copy_options::overwrite_existing, ec);
-            }
-        }
+    }
+
+    if (!installed) {
+        outErr = L"未找到内置安装文件，且安装目录中不存在 BZViewer.exe";
+        return false;
     }
     outExe = dstDir / L"BZViewer.exe";
     outExtCount = 0;

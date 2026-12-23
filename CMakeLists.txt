@@ -26,12 +26,6 @@ target_compile_options(BZViewer PRIVATE /std:c++23preview /permissive- /W4)
 target_link_libraries(BZViewer PRIVATE fluxent comctl32 comdlg32 psapi windowsapp shcore shlwapi propsys)
 target_link_options(BZViewer PRIVATE /OPT:REF /OPT:ICF)
 
-add_executable(BZViewer-Setup WIN32 tools/setup_gui.cpp tools/setup.rc)
-target_include_directories(BZViewer-Setup PRIVATE src)
-target_compile_options(BZViewer-Setup PRIVATE /std:c++23preview /permissive- /W4)
-target_link_libraries(BZViewer-Setup PRIVATE d2d1 dwrite dwmapi windowscodecs ole32 oleaut32 shell32 propsys advapi32 user32 gdi32)
-target_link_options(BZViewer-Setup PRIVATE /OPT:REF /OPT:ICF)
-
 target_include_directories(BZViewer PRIVATE ${deps}/jpeg/src)
 target_link_libraries(BZViewer PRIVATE ${CMAKE_BINARY_DIR}/jpeg/Release/turbojpeg-static.lib)
 add_executable(verify tools/verify.cpp)
@@ -58,3 +52,26 @@ foreach(target IN ITEMS BZViewer probe)
   target_link_options(${target} PRIVATE /DELAYLOAD:gdiplus.dll)
   add_dependencies(${target} bzuhdr)
 endforeach()
+
+set(setup_payload_rc "${CMAKE_CURRENT_BINARY_DIR}/setup_payload.rc")
+set(setup_payload_manifest "${CMAKE_CURRENT_BINARY_DIR}/setup_payload_manifest.txt")
+add_custom_command(
+  OUTPUT "${setup_payload_rc}" "${setup_payload_manifest}"
+  COMMAND ${CMAKE_COMMAND}
+    -DBZVIEWER_EXE=$<TARGET_FILE:BZViewer>
+    -DBZUHDR_EXE=$<TARGET_FILE:bzuhdr>
+    -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DOUT_RC=${setup_payload_rc}
+    -DOUT_MANIFEST=${setup_payload_manifest}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_setup_payload.cmake"
+  DEPENDS BZViewer bzuhdr
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_setup_payload.cmake"
+  COMMENT "Generating embedded payload resources for BZViewer-Setup"
+  VERBATIM
+)
+add_executable(BZViewer-Setup WIN32 tools/setup_gui.cpp tools/setup.rc "${setup_payload_rc}")
+add_dependencies(BZViewer-Setup BZViewer bzuhdr)
+target_include_directories(BZViewer-Setup PRIVATE src)
+target_compile_options(BZViewer-Setup PRIVATE /std:c++23preview /permissive- /W4)
+target_link_libraries(BZViewer-Setup PRIVATE d2d1 dwrite dwmapi windowscodecs ole32 oleaut32 shell32 propsys advapi32 user32 gdi32)
+target_link_options(BZViewer-Setup PRIVATE /OPT:REF /OPT:ICF)
